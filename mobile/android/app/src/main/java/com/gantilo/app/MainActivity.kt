@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -39,6 +41,19 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun getPlatform(): String = "android"
+
+        @JavascriptInterface
+        fun setWidgetData(json: String) {
+            DeviceSync.applyWidgetDataFromWeb(this@MainActivity, json)
+        }
+    }
+
+    private val widgetHandler = Handler(Looper.getMainLooper())
+    private val widgetTicker = object : Runnable {
+        override fun run() {
+            evaluateWidgetFetch()
+            widgetHandler.postDelayed(this, WIDGET_REFRESH_MS)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,6 +104,7 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 CookieManager.getInstance().flush()
                 DeviceSync.sync(this@MainActivity)
+                evaluateWidgetFetch()
             }
         }
 
@@ -114,10 +130,49 @@ class MainActivity : Activity() {
         super.onResume()
         CookieManager.getInstance().flush()
         DeviceSync.sync(this)
+        evaluateWidgetFetch()
+        widgetHandler.removeCallbacks(widgetTicker)
+        widgetHandler.postDelayed(widgetTicker, WIDGET_REFRESH_MS)
         // Dev-loop convenience: when a custom (tunnel/LAN) server is active,
         // reload the page on return so fresh web code shows up immediately.
         if (::webView.isInitialized && DeviceSync.hasCustomBaseUrl(this)) {
             webView.reload()
+        }
+    }
+
+    override fun onPause() {
+        widgetHandler.removeCallbacks(widgetTicker)
+        super.onPause()
+    }
+
+    /**
+     * Ask the page itself to fetch /api/home (same-origin fetch sends the
+     * HttpOnly session cookie reliably, unlike CookieManager reads) and hand
+     * the slimmed-down result back through the bridge for the widget.
+     */
+    private fun evaluateWidgetFetch() {
+        if (!::webView.isInitialized) return
+        val js = """
+            (function(){try{
+              fetch('/api/home',{credentials:'same-origin',headers:{'X-Ganti-Request':'1'}})
+                .then(function(r){return r.ok?r.json():null})
+                .then(function(d){
+                  if(!d||!window.GantiNative||!window.GantiNative.setWidgetData)return;
+                  var all=(d.dashboardSummary&&d.dashboardSummary.tasks)||[];
+                  var mine=all.filter(function(t){return t.assignedToMe&&t.status!=='Tamamlandı'});
+                  window.GantiNative.setWidgetData(JSON.stringify({
+                    unreadNotificationCount:d.unreadNotificationCount||0,
+                    assignedCount:mine.length,
+                    notifications:(d.notifications||[]).slice(0,1),
+                    tasks:mine.slice(0,1)
+                  }));
+                }).catch(function(){});
+            }catch(e){}})()
+        """.trimIndent()
+        try {
+            webView.evaluateJavascript(js, null)
+        } catch (_: Exception) {
+            // page not ready yet; next resume/tick will retry
         }
     }
 
@@ -191,5 +246,6 @@ class MainActivity : Activity() {
     companion object {
         private const val TAG = "GantiloShell"
         private const val REQ_POST_NOTIFICATIONS = 1001
+        private const val WIDGET_REFRESH_MS = 60_000L
     }
 }

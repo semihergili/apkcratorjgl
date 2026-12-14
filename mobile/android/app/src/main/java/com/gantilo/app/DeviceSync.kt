@@ -238,48 +238,72 @@ object DeviceSync {
             val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             connection.disconnect()
 
-            val json = JSONObject(text)
-            val unread = json.optInt("unreadNotificationCount", 0)
-
-            // Prefer an open task assigned to me when there is one (even if
-            // its notification was already read on the web).
-            var assignedCount = 0
-            var assignedTitle: String? = null
-            var assignedDue: String = ""
-            val tasks = json.optJSONObject("dashboardSummary")?.optJSONArray("tasks")
-            if (tasks != null) {
-                for (i in 0 until tasks.length()) {
-                    val task = tasks.optJSONObject(i) ?: continue
-                    if (!task.optBoolean("assignedToMe", false)) continue
-                    if (task.optString("status") == "Tamamlandı") continue
-                    assignedCount++
-                    if (assignedTitle == null) {
-                        assignedTitle = task.optString("title").takeIf { it.isNotBlank() }
-                        val due = task.optString("dueDate")
-                        if (due.isNotBlank() && due != "null") assignedDue = due
-                    }
-                }
-            }
-
-            val items = json.optJSONArray("notifications")
-            val first = items?.optJSONObject(0)
-            val title: String
-            val body: String
-            if (assignedTitle != null) {
-                title = assignedTitle
-                body = buildString {
-                    append("Sana atanan $assignedCount açık görev")
-                    if (assignedDue.isNotBlank()) append(" · Son tarih $assignedDue")
-                }
-            } else {
-                title = first?.optString("title")?.takeIf { it.isNotBlank() } ?: "Yeni bildirim yok"
-                body = first?.optString("body")?.takeIf { it.isNotBlank() } ?: "Görevlerini görmek için dokun"
-            }
-            val effectiveCount = if (unread > 0) unread else assignedCount
+            val (title, body, effectiveCount) = summaryFromHomeJson(JSONObject(text))
             saveWidgetSummary(context, title, body, effectiveCount)
         } catch (err: Exception) {
             Log.w(TAG, "Widget özeti alınamadı", err)
         }
+    }
+
+    /**
+     * Entry point for the WebView bridge: the page itself fetched /api/home
+     * (same-origin fetch sends the HttpOnly session cookie reliably), and
+     * hands the slimmed-down result here to update the widget.
+     */
+    fun applyWidgetDataFromWeb(context: Context, jsonText: String) {
+        try {
+            val (title, body, effectiveCount) = summaryFromHomeJson(JSONObject(jsonText))
+            prefs(context).edit()
+                .putLong(KEY_LAST_SUMMARY_AT, System.currentTimeMillis())
+                .apply()
+            saveWidgetSummary(context, title, body, effectiveCount)
+        } catch (err: Exception) {
+            Log.w(TAG, "Widget verisi (web) işlenemedi", err)
+        }
+    }
+
+    private fun summaryFromHomeJson(json: JSONObject): Triple<String, String, Int> {
+        val unread = json.optInt("unreadNotificationCount", 0)
+
+        // Prefer an open task assigned to me when there is one (even if its
+        // notification was already read on the web).
+        var assignedCount = json.optInt("assignedCount", 0)
+        var assignedTitle: String? = null
+        var assignedDue: String = ""
+        val tasks = json.optJSONObject("dashboardSummary")?.optJSONArray("tasks")
+            ?: json.optJSONArray("tasks")
+        if (tasks != null) {
+            var counted = 0
+            for (i in 0 until tasks.length()) {
+                val task = tasks.optJSONObject(i) ?: continue
+                if (!task.optBoolean("assignedToMe", false)) continue
+                if (task.optString("status") == "Tamamlandı") continue
+                counted++
+                if (assignedTitle == null) {
+                    assignedTitle = task.optString("title").takeIf { it.isNotBlank() }
+                    val due = task.optString("dueDate")
+                    if (due.isNotBlank() && due != "null") assignedDue = due
+                }
+            }
+            if (counted > assignedCount) assignedCount = counted
+        }
+
+        val items = json.optJSONArray("notifications")
+        val first = items?.optJSONObject(0)
+        val title: String
+        val body: String
+        if (assignedTitle != null) {
+            title = assignedTitle
+            body = buildString {
+                append("Sana atanan $assignedCount açık görev")
+                if (assignedDue.isNotBlank()) append(" · Son tarih $assignedDue")
+            }
+        } else {
+            title = first?.optString("title")?.takeIf { it.isNotBlank() } ?: "Yeni bildirim yok"
+            body = first?.optString("body")?.takeIf { it.isNotBlank() } ?: "Görevlerini görmek için dokun"
+        }
+        val effectiveCount = if (unread > 0) unread else assignedCount
+        return Triple(title, body, effectiveCount)
     }
 
     private fun sha256Hex(value: String): String =
