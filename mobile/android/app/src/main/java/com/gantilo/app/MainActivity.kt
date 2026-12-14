@@ -49,11 +49,13 @@ class MainActivity : Activity() {
         requestNotificationPermissionIfNeeded()
 
         webView = findViewById(R.id.webview)
-        // Android 15 (targetSdk 35) enforces edge-to-edge: pad the WebView by
-        // the system-bar insets so the site content is not drawn under the
-        // status bar (top) or the gesture bar (bottom).
+        // Android 15 (targetSdk 35) enforces edge-to-edge: pad the CONTAINER
+        // by the system-bar insets so the WebView viewport itself starts
+        // below the status bar and above the gesture bar. (Padding the
+        // WebView directly does not shrink its layout viewport reliably.)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            webView.setOnApplyWindowInsetsListener { view, windowInsets ->
+            val container = findViewById<android.view.View>(R.id.app_container)
+            container.setOnApplyWindowInsetsListener { view, windowInsets ->
                 val bars = windowInsets.getInsets(WindowInsets.Type.systemBars())
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 WindowInsets.CONSUMED
