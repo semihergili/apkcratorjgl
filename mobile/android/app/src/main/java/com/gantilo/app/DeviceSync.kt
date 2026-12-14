@@ -1,0 +1,137 @@
+package com.gantilo.app
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import android.webkit.CookieManager
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+
+/**
+ * Bridge between the native shell and the Gantilo server:
+ * - caches the FCM device token and registers it with the server (once per
+ *   token+session pair, so a resume/page-load does not spam the API),
+ * - stores the latest push summary for the home-screen widget.
+ */
+object DeviceSync {
+
+    const val EXTRA_URL = "url"
+    const val CHANNEL_ID = "gantilo_alerts"
+
+    private const val TAG = "GantiloDeviceSync"
+    private const val PREFS = "ganti_push"
+    private const val KEY_TOKEN = "fcm_token"
+    private const val KEY_SYNC_KEY = "last_sync_key"
+    private const val KEY_WIDGET_TITLE = "widget_title"
+    private const val KEY_WIDGET_BODY = "widget_body"
+    private const val KEY_WIDGET_UNREAD = "widget_unread"
+
+    private val executor = Executors.newSingleThreadExecutor()
+
+    fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun getToken(context: Context): String =
+        prefs(context).getString(KEY_TOKEN, "") ?: ""
+
+    fun saveToken(context: Context, token: String) {
+        val previous = getToken(context)
+        prefs(context).edit().putString(KEY_TOKEN, token).apply()
+        if (previous != token) sync(context)
+    }
+
+    fun ensureNotificationChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Gantilo bildirimleri",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply { description = "Görev ve proje bildirimleri" }
+                manager.createNotificationChannel(channel)
+            }
+        }
+    }
+
+    /** Save the push summary for the widget and refresh it. */
+    fun saveWidgetSummary(context: Context, title: String, body: String, unreadCount: Int) {
+        prefs(context).edit()
+            .putString(KEY_WIDGET_TITLE, title)
+            .putString(KEY_WIDGET_BODY, body)
+            .putInt(KEY_WIDGET_UNREAD, unreadCount)
+            .apply()
+        GantiWidgetProvider.updateAll(context)
+    }
+
+    /** Only allow in-app relative URLs from push payloads to be opened. */
+    fun buildAppUrl(rawUrl: String?): String {
+        val base = BuildConfig.BASE_URL
+        if (rawUrl.isNullOrBlank()) return base
+        return try {
+            val parsed = Uri.parse(rawUrl)
+            when {
+                parsed.isRelative -> base.removeSuffix("/") + "/" + rawUrl.removePrefix("/")
+                parsed.host == Uri.parse(base).host -> rawUrl
+                else -> base
+            }
+        } catch (_: Exception) {
+            base
+        }
+    }
+
+    /**
+     * Register the FCM token with the server when a session cookie exists.
+     * Runs check-and-register at most once per (token, session) pair.
+     */
+    fun sync(context: Context) {
+        val appContext = context.applicationContext
+        executor.execute {
+            try {
+                val token = getToken(appContext)
+                if (token.isEmpty()) return@execute
+
+                val cookieHeader = CookieManager.getInstance().getCookie(BuildConfig.BASE_URL) ?: ""
+                if (!cookieHeader.contains("ganti_session=")) return@execute
+
+                val syncKey = token + ":" + sha256Hex(cookieHeader)
+                if (prefs(appContext).getString(KEY_SYNC_KEY, "") == syncKey) return@execute
+
+                val body = JSONObject()
+                    .put("token", token)
+                    .put("platform", "android")
+
+                val connection = (URL(BuildConfig.BASE_URL + "api/devices").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    doOutput = true
+                    setRequestProperty("Cookie", cookieHeader)
+                    setRequestProperty("X-Ganti-Request", "1")
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                connection.disconnect()
+                if (code in 200..299) {
+                    prefs(appContext).edit().putString(KEY_SYNC_KEY, syncKey).apply()
+                } else {
+                    Log.w(TAG, "Cihaz kaydı sunucu cevabı: $code")
+                }
+            } catch (err: Exception) {
+                Log.w(TAG, "Cihaz kaydı başarısız", err)
+            }
+        }
+    }
+
+    private fun sha256Hex(value: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+}

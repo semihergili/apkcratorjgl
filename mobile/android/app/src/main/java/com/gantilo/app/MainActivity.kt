@@ -1,0 +1,137 @@
+package com.gantilo.app
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.google.firebase.messaging.FirebaseMessaging
+
+/**
+ * Thin WebView shell around the responsive Gantilo web app.
+ *
+ * Platform notes:
+ * - Session cookies persist in the WebView cookie store across restarts
+ *   (we never clear them), so closing/reopening the app keeps the user signed in.
+ * - Google sign-in cannot complete inside an embedded WebView, so external
+ *   hosts (accounts.google.com) are handed to the system browser.
+ * - The JS bridge exposes only the FCM token/platform to the site's own JS.
+ */
+class MainActivity : Activity() {
+
+    private lateinit var webView: WebView
+
+    inner class WebAppInterface {
+        @JavascriptInterface
+        fun getPushToken(): String = DeviceSync.getToken(this@MainActivity)
+
+        @JavascriptInterface
+        fun getPlatform(): String = "android"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        DeviceSync.ensureNotificationChannel(this)
+        requestNotificationPermissionIfNeeded()
+
+        webView = findViewById(R.id.webview)
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            setSupportZoom(true)
+            builtInZoomControls = false
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
+        webView.webChromeClient = WebChromeClient()
+        webView.addJavascriptInterface(WebAppInterface(), "GantiNative")
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val uri = request.url ?: return false
+                val baseHost = Uri.parse(BuildConfig.BASE_URL).host
+                return if (uri.host == baseHost) {
+                    false // same host: let the WebView handle it
+                } else {
+                    // External (e.g. Google OAuth): open in the system browser.
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    true
+                }
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                CookieManager.getInstance().flush()
+                DeviceSync.sync(this@MainActivity)
+            }
+        }
+
+        fetchFcmToken()
+        loadInitialUrl(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        loadInitialUrl(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        CookieManager.getInstance().flush()
+        DeviceSync.sync(this)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (::webView.isInitialized && webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    private fun loadInitialUrl(intent: Intent?) {
+        val target = DeviceSync.buildAppUrl(intent?.getStringExtra(DeviceSync.EXTRA_URL))
+        webView.loadUrl(target)
+    }
+
+    private fun fetchFcmToken() {
+        try {
+            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    task.result?.let { DeviceSync.saveToken(this, it) }
+                } else {
+                    Log.w(TAG, "FCM token alınamadı", task.exception)
+                }
+            }
+        } catch (err: Exception) {
+            // No google-services.json configured yet: shell still works as a
+            // plain WebView, push stays disabled until Firebase is set up.
+            Log.w(TAG, "Firebase başlatılamadı (google-services.json yok olabilir)", err)
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "GantiloShell"
+        private const val REQ_POST_NOTIFICATIONS = 1001
+    }
+}

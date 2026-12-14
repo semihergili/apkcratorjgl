@@ -1,0 +1,52 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    if (file("google-services.json").exists()) {
+        id("com.google.gms.google-services")
+    }
+}
+
+android {
+    namespace = "com.gantilo.app"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.gantilo.app"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    buildTypes {
+        debug {
+            // Android emulator reaches the dev server on the host via 10.0.2.2.
+            buildConfigField("String", "BASE_URL", "\"http://10.0.2.2:5000/\"")
+        }
+        release {
+            buildConfigField("String", "BASE_URL", "\"https://gantilo.com/\"")
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+}
+
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
+    implementation("com.google.firebase:firebase-messaging")
+    implementation("androidx.core:core-ktx:1.13.1")
+}
