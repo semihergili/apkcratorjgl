@@ -45,6 +45,14 @@ android {
                 "proguard-rules.pro",
             )
         }
+        // Installable production-URL build signed with the debug key (for
+        // sideload testing on a real phone; Play Store needs a real keystore).
+        create("prod") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "BASE_URL", "\"https://gantilo.com/\"")
+            isMinifyEnabled = false
+        }
     }
 
     compileOptions {

@@ -50,13 +50,21 @@ jobs:
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9 --distribution-type bin
 
-      - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Build debug + prod APKs
+        run: ./gradlew :app:assembleDebug :app:assembleProd --stacktrace
 
-      - name: Upload APK artifact
+      - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: gantilo-debug-apk
           path: mobile/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload prod APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gantilo-prod-apk
+          path: mobile/android/app/build/outputs/apk/prod/*.apk
           if-no-files-found: error
           retention-days: 14
