@@ -79,10 +79,10 @@ class MainActivity : Activity() {
             }
         }
 
-        // Dev loop: long-press anywhere in debug builds to point the shell at
-        // a tunnel/LAN server URL without rebuilding the APK.
+        // Dev loop: long-press anywhere to point the shell at a tunnel/LAN
+        // server URL without rebuilding the APK. Manual (physical) action
+        // only — other apps cannot trigger this dialog.
         webView.setOnLongClickListener {
-            if (!BuildConfig.DEBUG) return@setOnLongClickListener false
             showDevServerDialog()
             true
         }
@@ -101,6 +101,11 @@ class MainActivity : Activity() {
         super.onResume()
         CookieManager.getInstance().flush()
         DeviceSync.sync(this)
+        // Dev-loop convenience: when a custom (tunnel/LAN) server is active,
+        // reload the page on return so fresh web code shows up immediately.
+        if (::webView.isInitialized && DeviceSync.hasCustomBaseUrl(this)) {
+            webView.reload()
+        }
     }
 
     @Deprecated("Deprecated in Java")

@@ -74,18 +74,20 @@ object DeviceSync {
     }
 
     /**
-     * Effective server origin. Debug builds may override it at runtime (tunnel
-     * URL / LAN address) so web changes can be previewed on a real phone
-     * without rebuilding the APK. Release builds always use BuildConfig.
+     * Effective server origin. The user can point the shell at a dev tunnel /
+     * LAN address at runtime (long-press dialog) so web changes preview on a
+     * real phone without rebuilding the APK. Setting it requires physically
+     * long-pressing the app; the adb intent override stays debug-only.
      */
     fun effectiveBaseUrl(context: Context): String {
-        if (!BuildConfig.DEBUG) return BuildConfig.BASE_URL
         val custom = prefs(context).getString(KEY_CUSTOM_BASE_URL, "")?.trim().orEmpty()
         return custom.ifBlank { BuildConfig.BASE_URL }
     }
 
+    fun hasCustomBaseUrl(context: Context): Boolean =
+        prefs(context).getString(KEY_CUSTOM_BASE_URL, "").isNullOrBlank().not()
+
     fun setCustomBaseUrl(context: Context, rawUrl: String): Boolean {
-        if (!BuildConfig.DEBUG) return false
         val normalized = rawUrl.trim().removeSuffix("/")
         val parsed = try { Uri.parse(normalized) } catch (_: Exception) { null }
         val schemeOk = parsed?.scheme == "http" || parsed?.scheme == "https"

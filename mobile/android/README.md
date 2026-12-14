@@ -57,13 +57,16 @@ tünel adresine çevirebilirsin:
 
 1. Ana repoda `.\scripts\dev-tunnel.ps1` çalıştır (gerekirse sunucuyu da başlatır,
    cloudflared quick tunnel açar, adresi basar). Aynı Wi-Fi'daysan `-LanOnly` yeter.
-2. Telefonda **debug APK** kurulu olsun; uygulamaya **uzun bas** → adresi yapıştır → Tamam.
-   (Alternatif: `adb shell am start -W -n com.gantilo.app/.MainActivity --es debug_url <adres>`)
-3. Artık web kod değişikliği = uygulamayı yenilemek. Oturum adrese özgü olduğu için
-   yeni tünel adresinde bir kez giriş yapman gerekir.
+2. Telefonda uygulama kurulu olsun; uygulamaya **uzun bas** → tünel adresini yapıştır → Tamam.
+   (Alternatif, sadece debug build: `adb shell am start -W -n com.gantilo.app/.MainActivity --es debug_url <adres>`)
+3. Artık web kod değişikliği = uygulamaya geri dönmek (özel adres aktifken açışta sayfa yenilenir).
+   Oturum adrese özgü olduğu için yeni tünel adresinde bir kez giriş yapman gerekir.
+   İşin bitince uzun bas → **Sıfırla**: uygulama varsayılan adresine döner.
 
-Bu özellik sadece debug build'de aktiftir; prod APK her zaman `https://gantilo.com`
-kullanır. Native (Kotlin) değişiklikleri yine APK derlemesi ister.
+Uzun-bas ile adres değiştirme her build'de çalışır (fiziksel etkileşim gerektirir;
+başka uygulamalar bu pencereyi açamaz), adb intent override sadece debug build'dedir.
+Native (Kotlin) değişiklikleri yine APK derlemesi ister. Tünel kapanırsa özel adrese
+ulaşılamaz; bilgisayarı kapatmadan önce **scriptin gösterdiği adresi sıfırlamayı** unutma.
 
 ## Bilinen sınırlar
 
