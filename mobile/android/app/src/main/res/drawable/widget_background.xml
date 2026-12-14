@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <corners android:radius="16dp" />
-    <solid android:color="#EEF3FF" />
-    <stroke android:width="1dp" android:color="#BFDBFE" />
-</shape>
+<!-- Duolingo-style 3D card: white surface over a darker bottom edge. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="22dp" />
+            <solid android:color="#1D4ED8" />
+        </shape>
+    </item>
+    <item android:bottom="5dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="22dp" />
+            <solid android:color="#FFFFFF" />
+            <stroke android:width="2dp" android:color="#DBEAFE" />
+        </shape>
+    </item>
+</layer-list>

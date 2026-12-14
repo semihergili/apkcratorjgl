@@ -29,16 +29,16 @@ class GantiWidgetProvider : AppWidgetProvider() {
 
         fun updateWidget(context: Context, manager: AppWidgetManager, appWidgetId: Int) {
             val prefs = DeviceSync.prefs(context)
-            val title = prefs.getString("widget_title", null) ?: "Gantilo"
-            val body = prefs.getString("widget_body", null) ?: "Yeni bildiriminiz yok"
+            val title = prefs.getString("widget_title", null) ?: "Bugün yeni bildirim yok"
+            val body = prefs.getString("widget_body", null) ?: "Görevlerini görmek için dokun"
             val unread = prefs.getInt("widget_unread", 0)
 
             val views = RemoteViews(context.packageName, R.layout.widget_gantilo)
             views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_body, body)
             views.setTextViewText(
-                R.id.widget_count,
-                if (unread > 0) "$unread okunmamış" else "Her şey güncel",
+                R.id.widget_badge,
+                if (unread > 0) "🔥 $unread yeni" else "✓ güncel",
             )
 
             val openIntent = Intent(context, MainActivity::class.java).apply {

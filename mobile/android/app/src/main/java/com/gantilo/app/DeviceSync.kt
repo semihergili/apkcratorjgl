@@ -31,6 +31,8 @@ object DeviceSync {
     private const val KEY_WIDGET_TITLE = "widget_title"
     private const val KEY_WIDGET_BODY = "widget_body"
     private const val KEY_WIDGET_UNREAD = "widget_unread"
+    private const val KEY_LAST_SUMMARY_AT = "last_summary_at"
+    private const val SUMMARY_THROTTLE_MS = 60_000L
 
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -94,11 +96,15 @@ object DeviceSync {
         val appContext = context.applicationContext
         executor.execute {
             try {
-                val token = getToken(appContext)
-                if (token.isEmpty()) return@execute
-
                 val cookieHeader = CookieManager.getInstance().getCookie(BuildConfig.BASE_URL) ?: ""
                 if (!cookieHeader.contains("ganti_session=")) return@execute
+
+                // Keep the widget fresh whenever the app is opened, even
+                // before Firebase/push is configured on this device.
+                fetchSummaryIfStale(appContext, cookieHeader)
+
+                val token = getToken(appContext)
+                if (token.isEmpty()) return@execute
 
                 val syncKey = token + ":" + sha256Hex(cookieHeader)
                 if (prefs(appContext).getString(KEY_SYNC_KEY, "") == syncKey) return@execute
@@ -127,6 +133,43 @@ object DeviceSync {
             } catch (err: Exception) {
                 Log.w(TAG, "Cihaz kaydı başarısız", err)
             }
+        }
+    }
+
+    /** Refresh widget contents from GET /api/notifications (throttled to 60s). */
+    private fun fetchSummaryIfStale(context: Context, cookieHeader: String) {
+        val now = System.currentTimeMillis()
+        val prefs = prefs(context)
+        if (now - prefs.getLong(KEY_LAST_SUMMARY_AT, 0L) < SUMMARY_THROTTLE_MS) return
+        prefs.edit().putLong(KEY_LAST_SUMMARY_AT, now).apply()
+
+        try {
+            val connection = (URL(BuildConfig.BASE_URL + "api/notifications?limit=1")
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 10000
+                setRequestProperty("Cookie", cookieHeader)
+                setRequestProperty("X-Ganti-Request", "1")
+            }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                Log.w(TAG, "Widget özeti sunucu cevabı: $code")
+                connection.disconnect()
+                return
+            }
+            val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            connection.disconnect()
+
+            val json = JSONObject(text)
+            val unread = json.optInt("unreadCount", 0)
+            val items = json.optJSONArray("notifications")
+            val first = items?.optJSONObject(0)
+            val title = first?.optString("title")?.takeIf { it.isNotBlank() } ?: "Yeni bildirim yok"
+            val body = first?.optString("body")?.takeIf { it.isNotBlank() } ?: "Görevlerini görmek için dokun"
+            saveWidgetSummary(context, title, body, unread)
+        } catch (err: Exception) {
+            Log.w(TAG, "Widget özeti alınamadı", err)
         }
     }
 
