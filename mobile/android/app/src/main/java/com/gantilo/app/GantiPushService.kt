@@ -53,7 +53,7 @@ class GantiPushService : FirebaseMessagingService() {
             setStyle(Notification.BigTextStyle().bigText(body))
             if (unread > 0) {
                 setSubText("$unread okunmamış bildirim")
-                number = unread
+                setNumber(unread)
             }
             setContentIntent(pendingIntent)
             setAutoCancel(true)
