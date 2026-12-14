@@ -34,12 +34,8 @@ class GantiWidgetProvider : AppWidgetProvider() {
             val unread = prefs.getInt("widget_unread", 0)
 
             val views = RemoteViews(context.packageName, R.layout.widget_gantilo)
-            views.setTextViewText(R.id.widget_title, title)
-            views.setTextViewText(R.id.widget_body, body)
-            views.setTextViewText(
-                R.id.widget_badge,
-                if (unread > 0) "🔥 $unread yeni" else "✓ güncel",
-            )
+            val bitmap = WidgetRenderer.render(context, title, body, unread)
+            views.setImageViewBitmap(R.id.widget_image, bitmap)
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

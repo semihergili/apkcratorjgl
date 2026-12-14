@@ -32,6 +32,8 @@ object DeviceSync {
     private const val KEY_WIDGET_BODY = "widget_body"
     private const val KEY_WIDGET_UNREAD = "widget_unread"
     private const val KEY_LAST_SUMMARY_AT = "last_summary_at"
+    const val KEY_WIDGET_CONFIG_JSON = "widget_config_json"
+    private const val KEY_WIDGET_CONFIG_AT = "widget_config_at"
     private const val KEY_CUSTOM_BASE_URL = "custom_base_url"
     private const val SUMMARY_THROTTLE_MS = 60_000L
 
@@ -124,6 +126,10 @@ object DeviceSync {
         val appContext = context.applicationContext
         executor.execute {
             try {
+                // Widget design config is public (no auth needed) — refresh it
+                // regardless of session state so design changes apply at once.
+                fetchWidgetConfigIfStale(appContext)
+
                 val cookieHeader = CookieManager.getInstance().getCookie(effectiveBaseUrl(appContext)) ?: ""
                 if (!cookieHeader.contains("ganti_session=")) return@execute
 
@@ -161,6 +167,47 @@ object DeviceSync {
             } catch (err: Exception) {
                 Log.w(TAG, "Cihaz kaydı başarısız", err)
             }
+        }
+    }
+
+    fun fetchWidgetConfigAsync(context: Context, force: Boolean = false) {
+        val appContext = context.applicationContext
+        executor.execute { fetchWidgetConfigIfStale(appContext, force) }
+    }
+
+    /** Refresh the server-driven widget design config (GET /api/widget-config). */
+    fun fetchWidgetConfigIfStale(context: Context, force: Boolean = false) {
+        val appContext = context.applicationContext
+        val runFetch = {
+            try {
+                val connection = (URL(effectiveBaseUrl(appContext) + "api/widget-config")
+                    .openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                }
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    JSONObject(text) // validate before caching
+                    prefs(appContext).edit()
+                        .putString(KEY_WIDGET_CONFIG_JSON, text)
+                        .putLong(KEY_WIDGET_CONFIG_AT, System.currentTimeMillis())
+                        .apply()
+                    GantiWidgetProvider.updateAll(appContext)
+                } else {
+                    Log.w(TAG, "Widget config sunucu cevabı: $code")
+                }
+                connection.disconnect()
+            } catch (err: Exception) {
+                Log.w(TAG, "Widget config alınamadı", err)
+            }
+        }
+        if (force) {
+            runFetch()
+        } else {
+            val lastAt = prefs(appContext).getLong(KEY_WIDGET_CONFIG_AT, 0L)
+            if (System.currentTimeMillis() - lastAt >= SUMMARY_THROTTLE_MS) runFetch()
         }
     }
 

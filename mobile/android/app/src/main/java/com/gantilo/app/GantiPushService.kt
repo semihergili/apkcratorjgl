@@ -26,6 +26,7 @@ class GantiPushService : FirebaseMessagingService() {
         val url = data["url"] ?: "/"
         val unread = data["unreadCount"]?.toIntOrNull() ?: 0
 
+        DeviceSync.fetchWidgetConfigAsync(this, force = true)
         DeviceSync.saveWidgetSummary(this, title, body, unread)
         showNotification(title, body, url, unread)
     }
