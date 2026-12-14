@@ -15,6 +15,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.WindowInsets
 import android.widget.EditText
 import com.google.firebase.messaging.FirebaseMessaging
 
@@ -48,6 +49,16 @@ class MainActivity : Activity() {
         requestNotificationPermissionIfNeeded()
 
         webView = findViewById(R.id.webview)
+        // Android 15 (targetSdk 35) enforces edge-to-edge: pad the WebView by
+        // the system-bar insets so the site content is not drawn under the
+        // status bar (top) or the gesture bar (bottom).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            webView.setOnApplyWindowInsetsListener { view, windowInsets ->
+                val bars = windowInsets.getInsets(WindowInsets.Type.systemBars())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsets.CONSUMED
+            }
+        }
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true

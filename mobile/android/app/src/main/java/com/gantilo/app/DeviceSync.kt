@@ -130,7 +130,9 @@ object DeviceSync {
                 // regardless of session state so design changes apply at once.
                 fetchWidgetConfigIfStale(appContext)
 
-                val cookieHeader = CookieManager.getInstance().getCookie(effectiveBaseUrl(appContext)) ?: ""
+                // Session cookie has Path=/api — it is only returned for URLs
+                // under /api/, so query a path below /api/ when reading it.
+                val cookieHeader = CookieManager.getInstance().getCookie(effectiveBaseUrl(appContext) + "api/") ?: ""
                 if (!cookieHeader.contains("ganti_session=")) return@execute
 
                 // Keep the widget fresh whenever the app is opened, even
@@ -211,7 +213,7 @@ object DeviceSync {
         }
     }
 
-    /** Refresh widget contents from GET /api/notifications (throttled to 60s). */
+    /** Refresh widget contents from GET /api/home (throttled to 60s). */
     private fun fetchSummaryIfStale(context: Context, cookieHeader: String) {
         val now = System.currentTimeMillis()
         val prefs = prefs(context)
@@ -219,7 +221,7 @@ object DeviceSync {
         prefs.edit().putLong(KEY_LAST_SUMMARY_AT, now).apply()
 
         try {
-            val connection = (URL(effectiveBaseUrl(context) + "api/notifications?limit=1")
+            val connection = (URL(effectiveBaseUrl(context) + "api/home")
                 .openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10000
@@ -237,12 +239,44 @@ object DeviceSync {
             connection.disconnect()
 
             val json = JSONObject(text)
-            val unread = json.optInt("unreadCount", 0)
+            val unread = json.optInt("unreadNotificationCount", 0)
+
+            // Prefer an open task assigned to me when there is one (even if
+            // its notification was already read on the web).
+            var assignedCount = 0
+            var assignedTitle: String? = null
+            var assignedDue: String = ""
+            val tasks = json.optJSONObject("dashboardSummary")?.optJSONArray("tasks")
+            if (tasks != null) {
+                for (i in 0 until tasks.length()) {
+                    val task = tasks.optJSONObject(i) ?: continue
+                    if (!task.optBoolean("assignedToMe", false)) continue
+                    if (task.optString("status") == "Tamamlandı") continue
+                    assignedCount++
+                    if (assignedTitle == null) {
+                        assignedTitle = task.optString("title").takeIf { it.isNotBlank() }
+                        val due = task.optString("dueDate")
+                        if (due.isNotBlank() && due != "null") assignedDue = due
+                    }
+                }
+            }
+
             val items = json.optJSONArray("notifications")
             val first = items?.optJSONObject(0)
-            val title = first?.optString("title")?.takeIf { it.isNotBlank() } ?: "Yeni bildirim yok"
-            val body = first?.optString("body")?.takeIf { it.isNotBlank() } ?: "Görevlerini görmek için dokun"
-            saveWidgetSummary(context, title, body, unread)
+            val title: String
+            val body: String
+            if (assignedTitle != null) {
+                title = assignedTitle
+                body = buildString {
+                    append("Sana atanan $assignedCount açık görev")
+                    if (assignedDue.isNotBlank()) append(" · Son tarih $assignedDue")
+                }
+            } else {
+                title = first?.optString("title")?.takeIf { it.isNotBlank() } ?: "Yeni bildirim yok"
+                body = first?.optString("body")?.takeIf { it.isNotBlank() } ?: "Görevlerini görmek için dokun"
+            }
+            val effectiveCount = if (unread > 0) unread else assignedCount
+            saveWidgetSummary(context, title, body, effectiveCount)
         } catch (err: Exception) {
             Log.w(TAG, "Widget özeti alınamadı", err)
         }
