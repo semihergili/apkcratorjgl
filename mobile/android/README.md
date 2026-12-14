@@ -50,6 +50,21 @@ Local'e hiçbir şey kurmadan APK'yı GitHub bulutu derler:
 6. Test: Web'de başka bir kullanıcıyla kendine görev ata → telefonuna push düşmeli,
    ana ekran widget'ı güncellenmeli, bildirime tıklayınca görev sayfası açılmalı.
 
+## Hızlı geliştirme döngüsü (tünel ile, APK rendersız)
+
+Web kodunu değiştirip her seferinde APK derlemek yerine **debug APK**'yı
+tünel adresine çevirebilirsin:
+
+1. Ana repoda `.\scripts\dev-tunnel.ps1` çalıştır (gerekirse sunucuyu da başlatır,
+   cloudflared quick tunnel açar, adresi basar). Aynı Wi-Fi'daysan `-LanOnly` yeter.
+2. Telefonda **debug APK** kurulu olsun; uygulamaya **uzun bas** → adresi yapıştır → Tamam.
+   (Alternatif: `adb shell am start -W -n com.gantilo.app/.MainActivity --es debug_url <adres>`)
+3. Artık web kod değişikliği = uygulamayı yenilemek. Oturum adrese özgü olduğu için
+   yeni tünel adresinde bir kez giriş yapman gerekir.
+
+Bu özellik sadece debug build'de aktiftir; prod APK her zaman `https://gantilo.com`
+kullanır. Native (Kotlin) değişiklikleri yine APK derlemesi ister.
+
 ## Bilinen sınırlar
 
 - **Google ile giriş** WebView içinde tamamlanamaz (Google gömülü tarayıcıyı engeller):

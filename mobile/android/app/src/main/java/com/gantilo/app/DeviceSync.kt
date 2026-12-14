@@ -32,6 +32,7 @@ object DeviceSync {
     private const val KEY_WIDGET_BODY = "widget_body"
     private const val KEY_WIDGET_UNREAD = "widget_unread"
     private const val KEY_LAST_SUMMARY_AT = "last_summary_at"
+    private const val KEY_CUSTOM_BASE_URL = "custom_base_url"
     private const val SUMMARY_THROTTLE_MS = 60_000L
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -72,9 +73,34 @@ object DeviceSync {
         GantiWidgetProvider.updateAll(context)
     }
 
+    /**
+     * Effective server origin. Debug builds may override it at runtime (tunnel
+     * URL / LAN address) so web changes can be previewed on a real phone
+     * without rebuilding the APK. Release builds always use BuildConfig.
+     */
+    fun effectiveBaseUrl(context: Context): String {
+        if (!BuildConfig.DEBUG) return BuildConfig.BASE_URL
+        val custom = prefs(context).getString(KEY_CUSTOM_BASE_URL, "")?.trim().orEmpty()
+        return custom.ifBlank { BuildConfig.BASE_URL }
+    }
+
+    fun setCustomBaseUrl(context: Context, rawUrl: String): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        val normalized = rawUrl.trim().removeSuffix("/")
+        val parsed = try { Uri.parse(normalized) } catch (_: Exception) { null }
+        val schemeOk = parsed?.scheme == "http" || parsed?.scheme == "https"
+        if (!schemeOk || parsed?.host.isNullOrBlank()) return false
+        prefs(context).edit().putString(KEY_CUSTOM_BASE_URL, "$normalized/").apply()
+        return true
+    }
+
+    fun clearCustomBaseUrl(context: Context) {
+        prefs(context).edit().remove(KEY_CUSTOM_BASE_URL).apply()
+    }
+
     /** Only allow in-app relative URLs from push payloads to be opened. */
-    fun buildAppUrl(rawUrl: String?): String {
-        val base = BuildConfig.BASE_URL
+    fun buildAppUrl(context: Context, rawUrl: String?): String {
+        val base = effectiveBaseUrl(context)
         if (rawUrl.isNullOrBlank()) return base
         return try {
             val parsed = Uri.parse(rawUrl)
@@ -96,7 +122,7 @@ object DeviceSync {
         val appContext = context.applicationContext
         executor.execute {
             try {
-                val cookieHeader = CookieManager.getInstance().getCookie(BuildConfig.BASE_URL) ?: ""
+                val cookieHeader = CookieManager.getInstance().getCookie(effectiveBaseUrl(appContext)) ?: ""
                 if (!cookieHeader.contains("ganti_session=")) return@execute
 
                 // Keep the widget fresh whenever the app is opened, even
@@ -113,7 +139,7 @@ object DeviceSync {
                     .put("token", token)
                     .put("platform", "android")
 
-                val connection = (URL(BuildConfig.BASE_URL + "api/devices").openConnection() as HttpURLConnection).apply {
+                val connection = (URL(effectiveBaseUrl(appContext) + "api/devices").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 10000
                     readTimeout = 10000
@@ -144,7 +170,7 @@ object DeviceSync {
         prefs.edit().putLong(KEY_LAST_SUMMARY_AT, now).apply()
 
         try {
-            val connection = (URL(BuildConfig.BASE_URL + "api/notifications?limit=1")
+            val connection = (URL(effectiveBaseUrl(context) + "api/notifications?limit=1")
                 .openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10000

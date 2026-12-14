@@ -2,6 +2,7 @@ package com.gantilo.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -14,6 +15,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import com.google.firebase.messaging.FirebaseMessaging
 
 /**
@@ -58,8 +60,11 @@ class MainActivity : Activity() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url ?: return false
-                val baseHost = Uri.parse(BuildConfig.BASE_URL).host
-                return if (uri.host == baseHost) {
+                val allowedHosts = setOf(
+                    Uri.parse(BuildConfig.BASE_URL).host,
+                    Uri.parse(DeviceSync.effectiveBaseUrl(this@MainActivity)).host,
+                )
+                return if (uri.host in allowedHosts) {
                     false // same host: let the WebView handle it
                 } else {
                     // External (e.g. Google OAuth): open in the system browser.
@@ -72,6 +77,14 @@ class MainActivity : Activity() {
                 CookieManager.getInstance().flush()
                 DeviceSync.sync(this@MainActivity)
             }
+        }
+
+        // Dev loop: long-press anywhere in debug builds to point the shell at
+        // a tunnel/LAN server URL without rebuilding the APK.
+        webView.setOnLongClickListener {
+            if (!BuildConfig.DEBUG) return@setOnLongClickListener false
+            showDevServerDialog()
+            true
         }
 
         fetchFcmToken()
@@ -100,8 +113,35 @@ class MainActivity : Activity() {
     }
 
     private fun loadInitialUrl(intent: Intent?) {
-        val target = DeviceSync.buildAppUrl(intent?.getStringExtra(DeviceSync.EXTRA_URL))
+        // adb dev override: am start ... --es debug_url https://<tunnel>
+        intent?.getStringExtra("debug_url")?.let { url ->
+            if (BuildConfig.DEBUG) DeviceSync.setCustomBaseUrl(this, url)
+        }
+        val target = DeviceSync.buildAppUrl(this, intent?.getStringExtra(DeviceSync.EXTRA_URL))
         webView.loadUrl(target)
+    }
+
+    private fun showDevServerDialog() {
+        val input = EditText(this).apply {
+            hint = "https://xxx.trycloudflare.com"
+            setText(DeviceSync.effectiveBaseUrl(this@MainActivity))
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Dev server adresi")
+            .setMessage("Tünel/LAN adresini yapıştır. Oturum adrese özgüdür; yeni adreste tekrar giriş yapman gerekebilir.")
+            .setView(input)
+            .setPositiveButton("Tamam") { _, _ ->
+                if (DeviceSync.setCustomBaseUrl(this, input.text.toString())) {
+                    webView.loadUrl(DeviceSync.effectiveBaseUrl(this))
+                }
+            }
+            .setNeutralButton("Sıfırla") { _, _ ->
+                DeviceSync.clearCustomBaseUrl(this)
+                webView.loadUrl(DeviceSync.effectiveBaseUrl(this))
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
     }
 
     private fun fetchFcmToken() {
