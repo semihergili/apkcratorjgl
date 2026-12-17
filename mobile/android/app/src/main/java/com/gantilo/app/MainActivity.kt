@@ -164,7 +164,7 @@ class MainActivity : Activity() {
                     unreadNotificationCount:d.unreadNotificationCount||0,
                     assignedCount:mine.length,
                     notifications:(d.notifications||[]).slice(0,1),
-                    tasks:mine.slice(0,1)
+                    tasks:mine.slice(0,3)
                   }));
                 }).catch(function(){});
             }catch(e){}})()

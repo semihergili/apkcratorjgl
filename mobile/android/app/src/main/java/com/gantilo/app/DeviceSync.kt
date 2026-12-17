@@ -7,10 +7,15 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.webkit.CookieManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -33,6 +38,7 @@ object DeviceSync {
     private const val KEY_WIDGET_UNREAD = "widget_unread"
     private const val KEY_LAST_SUMMARY_AT = "last_summary_at"
     const val KEY_WIDGET_CONFIG_JSON = "widget_config_json"
+    const val KEY_WIDGET_TASKS_JSON = "widget_tasks_json"
     private const val KEY_WIDGET_CONFIG_AT = "widget_config_at"
     private const val KEY_CUSTOM_BASE_URL = "custom_base_url"
     private const val SUMMARY_THROTTLE_MS = 60_000L
@@ -66,12 +72,21 @@ object DeviceSync {
     }
 
     /** Save the push summary for the widget and refresh it. */
-    fun saveWidgetSummary(context: Context, title: String, body: String, unreadCount: Int) {
-        prefs(context).edit()
+    fun saveWidgetSummary(
+        context: Context,
+        title: String,
+        body: String,
+        unreadCount: Int,
+        tasksJson: String? = null,
+    ) {
+        val editor = prefs(context).edit()
             .putString(KEY_WIDGET_TITLE, title)
             .putString(KEY_WIDGET_BODY, body)
             .putInt(KEY_WIDGET_UNREAD, unreadCount)
-            .apply()
+        if (tasksJson != null) {
+            editor.putString(KEY_WIDGET_TASKS_JSON, tasksJson)
+        }
+        editor.apply()
         GantiWidgetProvider.updateAll(context)
     }
 
@@ -238,8 +253,8 @@ object DeviceSync {
             val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             connection.disconnect()
 
-            val (title, body, effectiveCount) = summaryFromHomeJson(JSONObject(text))
-            saveWidgetSummary(context, title, body, effectiveCount)
+            val summary = summaryFromHomeJson(JSONObject(text))
+            saveWidgetSummary(context, summary.title, summary.body, summary.count, summary.tasksJson)
         } catch (err: Exception) {
             Log.w(TAG, "Widget özeti alınamadı", err)
         }
@@ -252,24 +267,48 @@ object DeviceSync {
      */
     fun applyWidgetDataFromWeb(context: Context, jsonText: String) {
         try {
-            val (title, body, effectiveCount) = summaryFromHomeJson(JSONObject(jsonText))
+            val summary = summaryFromHomeJson(JSONObject(jsonText))
             prefs(context).edit()
                 .putLong(KEY_LAST_SUMMARY_AT, System.currentTimeMillis())
                 .apply()
-            saveWidgetSummary(context, title, body, effectiveCount)
+            saveWidgetSummary(context, summary.title, summary.body, summary.count, summary.tasksJson)
         } catch (err: Exception) {
             Log.w(TAG, "Widget verisi (web) işlenemedi", err)
         }
     }
 
-    private fun summaryFromHomeJson(json: JSONObject): Triple<String, String, Int> {
+    private data class WidgetSummaryData(
+        val title: String,
+        val body: String,
+        val count: Int,
+        val tasksJson: String,
+    )
+
+    private fun summaryFromHomeJson(json: JSONObject): WidgetSummaryData {
         val unread = json.optInt("unreadNotificationCount", 0)
 
-        // Prefer an open task assigned to me when there is one (even if its
-        // notification was already read on the web).
+        // Prefer open tasks assigned to me (even if their notifications were
+        // already read on the web). Widget renders up to the first 3 as a list.
         var assignedCount = json.optInt("assignedCount", 0)
         var assignedTitle: String? = null
         var assignedDue: String = ""
+        val taskRows = JSONArray()
+        val today = LocalDate.now(ZoneId.of("Europe/Istanbul"))
+        val dueFormatter = DateTimeFormatter.ofPattern("dd MMM", Locale("tr", "TR"))
+        fun dueLabel(raw: String): String {
+            if (raw.isBlank() || raw == "null") return ""
+            return try {
+                val date = LocalDate.parse(raw)
+                when (date) {
+                    today -> "Bugün"
+                    today.plusDays(1) -> "Yarın"
+                    else -> date.format(dueFormatter)
+                }
+            } catch (_: Exception) {
+                raw
+            }
+        }
+
         val tasks = json.optJSONObject("dashboardSummary")?.optJSONArray("tasks")
             ?: json.optJSONArray("tasks")
         if (tasks != null) {
@@ -279,14 +318,21 @@ object DeviceSync {
                 if (!task.optBoolean("assignedToMe", false)) continue
                 if (task.optString("status") == "Tamamlandı") continue
                 counted++
+                val taskTitle = task.optString("title").trim()
+                val label = dueLabel(task.optString("dueDate"))
+                if (taskRows.length() < 3 && taskTitle.isNotBlank()) {
+                    taskRows.put(JSONObject().put("title", taskTitle).put("dueLabel", label))
+                }
                 if (assignedTitle == null) {
-                    assignedTitle = task.optString("title").takeIf { it.isNotBlank() }
-                    val due = task.optString("dueDate")
-                    if (due.isNotBlank() && due != "null") assignedDue = due
+                    assignedTitle = taskTitle.takeIf { it.isNotBlank() }
+                    assignedDue = label
                 }
             }
             if (counted > assignedCount) assignedCount = counted
         }
+        // Bridge payloads carry only the first 3 tasks; prefer the reported total.
+        val reported = json.optInt("assignedCount", 0)
+        if (reported > assignedCount) assignedCount = reported
 
         val items = json.optJSONArray("notifications")
         val first = items?.optJSONObject(0)
@@ -303,7 +349,7 @@ object DeviceSync {
             body = first?.optString("body")?.takeIf { it.isNotBlank() } ?: "Görevlerini görmek için dokun"
         }
         val effectiveCount = if (unread > 0) unread else assignedCount
-        return Triple(title, body, effectiveCount)
+        return WidgetSummaryData(title, body, effectiveCount, taskRows.toString())
     }
 
     private fun sha256Hex(value: String): String =
