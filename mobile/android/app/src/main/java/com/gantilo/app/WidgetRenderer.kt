@@ -123,8 +123,10 @@ object WidgetRenderer {
             // fall back to defaults
         }
 
-        val widthPx = (widthDp * density).toInt().coerceAtLeast(480)
-        val heightPx = (heightDp * density).toInt().coerceAtLeast(280)
+        // Cap pixel size: huge RemoteViews bitmaps can exceed the ~1MB Binder
+        // transaction limit on legacy widget paths and silently fail to update.
+        val widthPx = (widthDp * density).toInt().coerceIn(480, 900)
+        val heightPx = (heightDp * density).toInt().coerceIn(280, 500)
         val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.scale(widthPx / DESIGN_W, heightPx / DESIGN_H)
